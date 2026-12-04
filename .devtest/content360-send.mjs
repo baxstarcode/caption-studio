@@ -119,6 +119,19 @@ check("Zap Publish button hides while Content360 is connected", !(await page.isV
 await page.click("#c360Draft");
 await page.waitForFunction(() => /Tap at least one account/.test(document.getElementById("c360Status").innerText));
 check("refuses to send with no account picked", (await calls(/POST .*\/media$/)).length === 0);
+await page.locator("#c360Accounts .chip", { hasText: "YouTube" }).click();
+await page.click("#c360Draft");
+await page.waitForFunction(() => /YouTube takes video only/.test(document.getElementById("c360Status").innerText));
+check("photos are not sent to YouTube", (await calls(/POST .*\/media$/)).length === 0);
+await page.locator("#c360Accounts .chip", { hasText: "YouTube" }).click();
+{
+  const titles = await page.evaluate(() => [
+    c360Title("Late-ice northern pike are biting, and this clip says it all — a beautiful fish pulled through the hole.\nMore"),
+    c360Title("Walleye #walleye @mercurymarine on the rocks tonight with a very long sentence that keeps going and going past the limit that YouTube allows for a title which is one hundred characters"),
+    c360Title(""),
+  ]);
+  check("YouTube title is the caption's first sentence, 100 characters at most, never empty", titles[0] === "Late-ice northern pike are biting, and this clip says it all" && titles[1].length <= 100 && !/[#@]/.test(titles[1]) && titles[2].length > 3, JSON.stringify(titles));
+}
 await page.locator("#c360Accounts .chip", { hasText: "Instagram" }).click();
 await page.click("#c360Draft");
 await page.waitForFunction(() => /Draft saved/.test(document.getElementById("c360Status").innerText));
@@ -127,6 +140,7 @@ let body = JSON.parse(posts[0].body);
 check("photo uploads once as a JPEG in the 'file' field", media.length === 1 && media[0].fields.file.type === "image/jpeg" && media[0].fields.file.name === "baxstar-1.jpg" && media[0].fields.file.size > 10000);
 check("photo is sent as the 1440px render, not the 1280px read copy", await page.evaluate(async () => { const b = await outboxJpeg(images[0]); const im = new Image(); im.src = "data:image/jpeg;base64," + b; await im.decode(); return im.width === 1440; }));
 check("draft post carries the account, the media id and no schedule flags", JSON.stringify(body.accounts) === "[12]" && JSON.stringify(body.versions[0].content[0].media) === "[501]" && !("schedule" in body) && !("date" in body) && body.versions[0].is_original === true && body.versions[0].account_id === 0);
+check("a photo goes to Instagram as a post", body.versions[0].options.instagram.type === "post" && Object.keys(body.versions[0].options).length === 1);
 check("caption keeps the brand block and adds confirmed sponsors as @mentions", body.versions[0].content[0].body.includes("#getyourbassingear") && body.versions[0].content[0].body.trimEnd().endsWith("@therealvexusboats @mercurymarine"));
 check("post is read back before it says done, with a link to it", (await text("#c360Status")).includes("read back") && (await page.locator("#c360Status a").getAttribute("href")) === "https://app.content360.io/os/b6428c4a-dd4a-4c1e-9e89-b22622111f7a/posts/post-abc" && relay.hits.includes("GET /posts/post-abc"));
 check("every relay call carried the passphrase header", (await calls(/caption-studio-relay/)).filter((c) => c.key).length === (await calls(/caption-studio-relay/)).length);
@@ -174,6 +188,12 @@ check("a failed chunk is retried, not dropped", chunks.length === total + 1);
 check("upload is completed once and no photo upload is used for video", (await calls(/POST .*chunked\/up-1\/complete$/)).length === 1 && (await calls(/POST .*\/media$/)).length === 0);
 posts = await calls(/POST .*\/posts$/); body = JSON.parse(posts[0].body);
 check("scheduled post: both accounts, the video's media id, date + 16:00 Chicago", JSON.stringify(body.accounts) === "[12,13]" && JSON.stringify(body.versions[0].content[0].media) === "[900]" && body.schedule === true && !body.schedule_now && /^\d{4}-\d{2}-\d{2}$/.test(body.date) && body.time === "16:00" && body.timezone === "America/Chicago");
+{
+  const o = body.versions[0].options || {};
+  check("scheduled video: Instagram goes as a Reel", o.instagram && o.instagram.type === "reel");
+  check("scheduled video: TikTok privacy and comments are keyed to the TikTok account", o.tiktok && o.tiktok.privacy_level["account-13"] === "PUBLIC_TO_EVERYONE" && o.tiktok.allow_comments["account-13"] === true && o.tiktok.allow_duet["account-13"] === false);
+  check("no settings are sent for accounts that are not ticked", !("youtube" in o) && !("facebook_page" in o));
+}
 check("scheduled date is the next 4 PM in Chicago", body.date === await page.evaluate(() => c360WallDate(nextChicagoISO(16))) && new Date(await page.evaluate(() => nextChicagoISO(16))) > new Date());
 check("progress bar is hidden again when done", !(await page.isVisible("#c360Bar")));
 

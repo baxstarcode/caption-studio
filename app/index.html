@@ -497,7 +497,11 @@ const C360 = {
   chunkParallel: 2,
   chunkRetries: 3,
   retryBaseMs: 600,
-  maxVideoBytes: 524288000          // 500 MB: Content360's own Instagram ceiling
+  maxVideoBytes: 524288000,         // 500 MB: Content360's own Instagram ceiling
+  // What each platform needs before Content360 will schedule or post (it refuses with a 422 otherwise).
+  youtubeStatus: "public",               // public | private | unlisted
+  tiktokPrivacy: "PUBLIC_TO_EVERYONE",   // PUBLIC_TO_EVERYONE | MUTUAL_FOLLOW_FRIENDS | SELF_ONLY
+  tiktokComments: true, tiktokDuet: false, tiktokStitch: false
 };
 const VIDEO_FRAMES = 8;             // frames sampled from a video for the read
 
@@ -1374,11 +1378,35 @@ function c360WallDate(iso){   // the Chicago calendar date of an instant, as YYY
     .formatToParts(new Date(iso)).map(x => [x.type, x.value]));
   return p.year + "-" + p.month + "-" + p.day;
 }
+// YouTube will not publish without a title (100 characters at most): the caption's first sentence.
+function c360Title(text){
+  let t = String(text || "").split("\n")[0].replace(/[#@]\S+/g, "").replace(/[<>]/g, "").replace(/\s+/g, " ").trim();
+  const cut = t.search(/[.!?](\s|$)| — | - /);
+  if (cut > 15) t = t.slice(0, cut).trim();
+  if (t.length > 95) t = t.slice(0, 95).replace(/\s+\S*$/, "") + "…";
+  return t || BRAND.name;
+}
+// Per-platform settings for the accounts ticked. Content360 merges these over its own defaults
+// (verified 2026-12-04 on draft 5879905: its editor showed every value sent here).
+function c360Options(text){
+  const picked = c360Accounts.filter(a => c360Picked.has(a.id));
+  const has = p => picked.some(a => a.provider === p);
+  const o = {};
+  if (has("youtube")) o.youtube = { title: c360Title(text), status: C360.youtubeStatus, made_for_kids: false };
+  if (has("instagram")) o.instagram = { type: video ? "reel" : "post" };   // Instagram publishes video as a Reel
+  if (has("facebook_page")) o.facebook_page = { type: "post" };
+  const tk = picked.filter(a => a.provider === "tiktok");
+  if (tk.length){
+    const per = v => Object.fromEntries(tk.map(a => ["account-" + a.id, v]));
+    o.tiktok = { privacy_level: per(C360.tiktokPrivacy), allow_comments: per(C360.tiktokComments), allow_duet: per(C360.tiktokDuet), allow_stitch: per(C360.tiktokStitch) };
+  }
+  return o;
+}
 function c360Body(mode, mediaIds){
   const a = assemble();
   // Content360's API cannot tag accounts on the photo, so confirmed sponsors ride as @mentions.
   const text = a.handles.length ? a.text + "\n" + a.handles.join(" ") : a.text;
-  const body = { accounts: [...c360Picked], versions: [{ account_id: 0, is_original: true, content: [{ body: text, media: mediaIds }] }] };
+  const body = { accounts: [...c360Picked], versions: [{ account_id: 0, is_original: true, content: [{ body: text, media: mediaIds }], options: c360Options(a.text) }] };
   if (mode === "now"){ body.schedule = true; body.schedule_now = true; }
   if (mode === "schedule"){
     const hour = postTime === "7 PM CT" ? 19 : 16;
@@ -1400,6 +1428,9 @@ async function c360Send(mode){
   if (!images.length){ c360Say("Add a photo or a video first.", true); return; }
   if (!$("caption").value.trim()){ c360Say("Read the " + (video ? "video" : "photo") + " first so there’s a caption to send.", true); return; }
   if (!c360Picked.size){ c360Say("Tap at least one account above first.", true); return; }
+  if (!video && c360Accounts.some(a => c360Picked.has(a.id) && a.provider === "youtube")){
+    c360Say("YouTube takes video only. Untick YouTube, or add a video instead of photos.", true); return;
+  }
   if (video && video.file.size > C360.maxVideoBytes){
     c360Say("That video is " + fmtMB(video.file.size) + ". The limit is " + fmtMB(C360.maxVideoBytes) + " — trim it first.", true); return;
   }
