@@ -40,6 +40,32 @@ assert.equal(r.status, 401); assert.equal(seen, null); ok("no relay key refused"
 r = await call("/os/api/ws/accounts", { headers: { Origin: ORIGIN, "X-Relay-Key": "wrong" } });
 assert.equal(r.status, 401); assert.equal(seen, null); ok("wrong relay key refused");
 
+// Typed-by-a-human forgiveness: capitals, hyphens vs spaces, stray spaces.
+for (const typed of ["Four Random Lake Words", "four-random-lake-words", "  four  random lake words ", "FOUR_RANDOM.LAKE,WORDS", "fourrandomlakewords"]) {
+  seen = null;
+  r = await call("/os/api/ws/accounts", { headers: { Origin: ORIGIN, "X-Relay-Key": typed } });
+  assert.equal(r.status, 200, typed); assert.ok(seen, typed);
+}
+ok("passphrase matches whatever the capitals, hyphens or spacing (or none)");
+
+seen = null;
+r = await call("/os/api/ws/accounts", { headers: { Origin: ORIGIN, "X-Relay-Key": "four random lake word" } });
+assert.equal(r.status, 401); assert.equal(seen, null);
+r = await call("/os/api/ws/accounts", { headers: { Origin: ORIGIN, "X-Relay-Key": "four random lake wards" } });
+assert.equal(r.status, 401); assert.equal(seen, null); ok("a missing letter or a different word is still refused");
+
+// A secret saved with a trailing space or capitals in Cloudflare still matches the plain words.
+seen = null;
+r = await call("/os/api/ws/accounts", { headers: { Origin: ORIGIN, "X-Relay-Key": "four random lake words" } }, { C360_TOKEN: "t", RELAY_KEY: "Four-Random Lake Words \n" });
+assert.equal(r.status, 200); assert.ok(seen); ok("a sloppy saved secret matches the plain words");
+
+// Nothing loose about short or symbol-only secrets: exact match or nothing.
+seen = null;
+r = await call("/os/api/ws/accounts", { headers: { Origin: ORIGIN, "X-Relay-Key": "---" } }, { C360_TOKEN: "t", RELAY_KEY: "!!!" });
+assert.equal(r.status, 401); assert.equal(seen, null);
+r = await call("/os/api/ws/accounts", { headers: { Origin: ORIGIN, "X-Relay-Key": "AB" } }, { C360_TOKEN: "t", RELAY_KEY: "ab" });
+assert.equal(r.status, 401); assert.equal(seen, null); ok("short or symbol-only secrets never match loosely");
+
 r = await call("/os/profile/access-tokens", { headers: { Origin: ORIGIN, "X-Relay-Key": env.RELAY_KEY } });
 assert.equal(r.status, 404); assert.equal(seen, null); ok("non-API path refused");
 

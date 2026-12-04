@@ -170,6 +170,8 @@ draft, a scheduled post, or a post-now.
 - Two encrypted Worker secrets, set by Brady only: `C360_TOKEN` (Content360 access token) and
   `RELAY_KEY` (a passphrase). The app sends the passphrase as `X-Relay-Key`; it is pasted once per
   device and kept in `localStorage` under `cs-relay-key`. Neither value is ever in this repo.
+  The relay compares the passphrase by its letters and digits only: capitals, hyphens and spaces
+  do not matter (relay v2026-12-04.2).
 - Deploy the Worker by pasting `relay/worker.js` into a FRESH dashboard editor tab. Workers are not
   git-connected.
 - A video is uploaded as the original file. For the caption, the browser samples 8 frames and

@@ -18,7 +18,7 @@
  */
 
 // ---- config block: every Brady-specific value lives here ----
-const VERSION = "2026-12-04.1";
+const VERSION = "2026-12-04.2";
 const UPSTREAM = "https://app.content360.io";
 const API_PREFIX = "/os/api/";
 const ALLOWED_ORIGINS = ["https://baxstarcode.github.io"];
@@ -60,6 +60,19 @@ async function sameSecret(a, b) {
   return diff === 0;
 }
 
+// A passphrase is typed by a person on a phone. Capitals, hyphens, spaces (or none)
+// must not lock him out: the letters are the secret, not the punctuation.
+function looseKey(s) {
+  return String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+async function keyMatches(given, secret) {
+  if (!given || !secret) return false;
+  if (await sameSecret(given, secret)) return true;
+  const a = looseKey(given), b = looseKey(secret);
+  if (a.length < 8 || b.length < 8) return false; // too little left to compare loosely
+  return sameSecret(a, b);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -79,7 +92,7 @@ export default {
     if (!configured) return json({ error: "relay_not_configured" }, 503, cors);
 
     const key = request.headers.get("X-Relay-Key") || "";
-    if (!key || !(await sameSecret(key, env.RELAY_KEY))) return json({ error: "bad_relay_key" }, 401, cors);
+    if (!(await keyMatches(key, env.RELAY_KEY))) return json({ error: "bad_relay_key" }, 401, cors);
 
     if (!url.pathname.startsWith(API_PREFIX) || url.pathname.includes("..")) {
       return json({ error: "path_not_allowed" }, 404, cors);
