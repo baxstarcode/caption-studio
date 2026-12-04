@@ -25,7 +25,9 @@ const server = http.createServer((req, res) => {
   res.writeHead(200, { "Content-Type": MIME[path.extname(f)] || "application/octet-stream" }); res.end(fs.readFileSync(f));
 });
 await new Promise((r) => server.listen(0, r));
-const ORIGIN = `http://127.0.0.1:${server.address().port}`;
+// CS_APP_URL=https://baxstarcode.github.io/caption-studio/app/index.html runs the same checks against the live page.
+const APP_URL = process.env.CS_APP_URL || `http://127.0.0.1:${server.address().port}/app/index.html`;
+const ORIGIN = new URL(APP_URL).origin;
 
 let n = 0, failed = 0;
 const check = (name, cond, detail = "") => { n++; if (cond) console.log(`ok ${n} ${name}`); else { failed++; console.log(`FAIL ${n} ${name} ${detail}`); } };
@@ -83,7 +85,7 @@ await page.route("https://caption-studio-relay.brady-9d1.workers.dev/**", async 
   return send(404, { message: "The route could not be found." });
 });
 
-await page.goto(`${ORIGIN}/app/index.html`, { waitUntil: "load" });
+await page.goto(APP_URL, { waitUntil: "load" });
 await page.evaluate(() => { C360.retryBaseMs = 5; });
 const calls = (re) => page.evaluate((src) => window.__calls.filter((c) => new RegExp(src).test(c.method + " " + c.url)), re.source);
 const text = (sel) => page.locator(sel).innerText();
