@@ -11,7 +11,7 @@
  *     captions are never served stale, and offline the font degrades to system.
  *   · Navigations fall back to the cached shell when offline.
  */
-const CACHE = "caption-shell-v2";
+const CACHE = "caption-shell-v3";
 // Photos handed over by the OS share sheet (manifest share_target) wait here between
 // the POST landing below and the app pulling them out after the redirect. A separate
 // cache so the activate cleanup and shell-version bumps can never eat a shared photo.

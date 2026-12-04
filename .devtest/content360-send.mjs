@@ -103,8 +103,13 @@ check("text the model read is shown", (await text("#seenNote")).includes("Text r
 check("Content360 starts unconnected, Zap button visible", (await page.isVisible("#c360Setup")) && !(await page.isVisible("#c360Live")) && (await page.isVisible("#publish")));
 
 await page.fill("#c360Key", "wrong words"); await page.click("#c360Save");
-await page.waitForFunction(() => /passphrase/i.test(document.getElementById("errBox").innerText));
+await page.waitForFunction(() => /passphrase/i.test(document.getElementById("c360SetupMsg").innerText));
 check("wrong passphrase is refused with a plain message", !(await page.isVisible("#c360Live")));
+{
+  const gap = await page.evaluate(() => document.getElementById("c360SetupMsg").getBoundingClientRect().top - document.getElementById("c360Save").getBoundingClientRect().bottom);
+  check("the refusal shows right under the Connect button", (await page.isVisible("#c360SetupMsg")) && gap >= 0 && gap < 40, "gap " + gap);
+  check("the typed words stay in the box after a refusal, and are visible", (await page.inputValue("#c360Key")) === "wrong words" && (await page.getAttribute("#c360Key", "type")) === "text");
+}
 await page.fill("#c360Key", KEY); await page.click("#c360Save");
 await page.waitForSelector("#c360Live:not(.hidden)");
 check("connect lists the 4 accounts by platform", (await page.locator("#c360Accounts .chip").count()) === 4 && (await text("#c360Accounts")).includes("Instagram · baxstarfishing"));
@@ -112,7 +117,7 @@ check("passphrase is stored on the device and cleared from the field", (await pa
 check("Zap Publish button hides while Content360 is connected", !(await page.isVisible("#publish")));
 
 await page.click("#c360Draft");
-await page.waitForFunction(() => /Tap at least one account/.test(document.getElementById("errBox").innerText));
+await page.waitForFunction(() => /Tap at least one account/.test(document.getElementById("c360Status").innerText));
 check("refuses to send with no account picked", (await calls(/POST .*\/media$/)).length === 0);
 await page.locator("#c360Accounts .chip", { hasText: "Instagram" }).click();
 await page.click("#c360Draft");

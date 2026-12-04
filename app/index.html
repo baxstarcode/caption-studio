@@ -440,9 +440,10 @@
       <div class="c360" id="c360">
         <p class="ctitle">Send to Content360</p>
         <div class="pubrow" id="c360Setup">
-          <input class="txt" type="password" id="c360Key" autocomplete="off" placeholder="Paste your relay passphrase &mdash; one time on this device" />
+          <input class="txt" type="text" id="c360Key" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Type your relay passphrase &mdash; one time on this device" />
           <button class="btn btn-copy" id="c360Save" style="width:auto;flex:none;padding:10px 18px;margin-top:0">Connect</button>
         </div>
+        <p class="note" id="c360SetupMsg" style="margin-top:8px"></p>
         <div class="hidden" id="c360Live">
           <div class="chips" id="c360Accounts"></div>
           <button class="btn btn-copy quiet" id="c360Draft">Save as draft in Content360</button>
@@ -1237,7 +1238,9 @@ const C360_PROVIDER = { facebook_page:"Facebook", facebook_group:"Facebook group
 let c360Accounts = [], c360Picked = new Set(), c360Busy = false, c360Armed = "";
 function c360Key(){ try { return localStorage.getItem(C360.keyName) || ""; } catch { return ""; } }
 function c360Unwrap(x){ return x && typeof x === "object" && x.data !== undefined ? x.data : x; }
-function c360Say(msg, isErr){ const el = $("c360Status"); el.textContent = msg || ""; el.style.color = isErr ? "var(--red-bright)" : ""; }
+function c360Say(msg, isErr){
+  ["c360Status", "c360SetupMsg"].forEach(id => { const el = $(id); el.textContent = msg || ""; el.style.color = isErr ? "var(--red-bright)" : ""; });
+}
 function c360Progress(frac){
   const bar = $("c360Bar");
   if (frac == null){ bar.classList.add("hidden"); return; }
@@ -1261,7 +1264,7 @@ async function c360Fetch(path, opt){
   let data; try { data = txt ? JSON.parse(txt) : {}; } catch { data = { message: txt.slice(0, 160) }; }
   if (r.ok) return data;
   const e = (data && (data.error || data.message)) || ("HTTP " + r.status);
-  if (e === "bad_relay_key") throw new Error("That passphrase doesn’t match the relay. Enter it again.");
+  if (e === "bad_relay_key") throw new Error("That passphrase doesn’t match the one saved in Cloudflare (RELAY_KEY). Capitals, spaces and hyphens don’t matter; the letters do.");
   if (e === "relay_not_configured") throw new Error("The relay has no secrets yet. Add C360_TOKEN and RELAY_KEY in Cloudflare.");
   if (r.status === 401) throw new Error("Content360 rejected its token. Make a new one and update C360_TOKEN in Cloudflare.");
   if (r.status === 422 && data && data.errors) throw new Error("Content360 refused it: " + Object.values(data.errors).flat().slice(0, 3).join(" "));
@@ -1286,6 +1289,7 @@ function c360RenderAccounts(){
 }
 function c360Show(live){
   $("c360Setup").classList.toggle("hidden", live);
+  $("c360SetupMsg").classList.toggle("hidden", live);
   $("c360Live").classList.toggle("hidden", !live);
   // One rail per post: with Content360 connected, the Zap button would post Instagram twice.
   $("publish").classList.toggle("hidden", live);
@@ -1304,7 +1308,7 @@ async function c360Connect(quiet){
     return true;
   } catch (err){
     c360Show(false);
-    if (!quiet) showError(err.message);
+    c360Say(quiet ? "" : err.message, !quiet);
     return false;
   }
 }
@@ -1393,11 +1397,11 @@ function c360Done(mode, url, confirmed){
 async function c360Send(mode){
   if (c360Busy) return;
   $("errBox").innerHTML = "";
-  if (!images.length){ showError("Add a photo or a video first."); return; }
-  if (!$("caption").value.trim()){ showError("Read the " + (video ? "video" : "photo") + " first so there’s a caption to send."); return; }
-  if (!c360Picked.size){ showError("Tap at least one account under Send to Content360."); return; }
+  if (!images.length){ c360Say("Add a photo or a video first.", true); return; }
+  if (!$("caption").value.trim()){ c360Say("Read the " + (video ? "video" : "photo") + " first so there’s a caption to send.", true); return; }
+  if (!c360Picked.size){ c360Say("Tap at least one account above first.", true); return; }
   if (video && video.file.size > C360.maxVideoBytes){
-    showError("That video is " + fmtMB(video.file.size) + ". The limit is " + fmtMB(C360.maxVideoBytes) + " — trim it first."); return;
+    c360Say("That video is " + fmtMB(video.file.size) + ". The limit is " + fmtMB(C360.maxVideoBytes) + " — trim it first.", true); return;
   }
   if (mode !== "draft" && c360Armed !== mode){
     c360Armed = mode; c360Labels();
@@ -1437,10 +1441,10 @@ async function c360Send(mode){
 $("c360Save").addEventListener("click", async () => {
   $("errBox").innerHTML = "";
   const v = $("c360Key").value.trim();
-  if (v){ try { localStorage.setItem(C360.keyName, v); } catch {} $("c360Key").value = ""; }
-  if (!c360Key()){ showError("Paste your relay passphrase first."); return; }
-  $("c360Save").disabled = true;
-  await c360Connect(false);
+  if (v){ try { localStorage.setItem(C360.keyName, v); } catch {} }
+  if (!c360Key()){ c360Say("Type your relay passphrase first.", true); return; }
+  $("c360Save").disabled = true; c360Say("Checking…");
+  if (await c360Connect(false)) $("c360Key").value = "";
   $("c360Save").disabled = false;
 });
 $("c360Forget").addEventListener("click", (e) => {
