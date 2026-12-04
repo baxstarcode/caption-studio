@@ -157,3 +157,23 @@ check whenever either side changes. `assemble-and-sponsors.mjs` catches it.
 
 Read `BUILD_STATE.md` and `CLAUDE.md` before any build-related change. Steps tagged
 `[BRADY]` are his — never touch them. Write complete files, never snippets.
+
+## Send to Content360 (added 2026-12-04)
+
+The app can put a post straight into Content360 — photos or one video, plus the caption — as a
+draft, a scheduled post, or a post-now.
+
+- `relay/worker.js` is the Cloudflare Worker `caption-studio-relay`
+  (`https://caption-studio-relay.brady-9d1.workers.dev`). Content360 is a white-labelled Mixpost
+  and sends no CORS headers, so the browser talks to the relay and the relay talks to
+  `https://app.content360.io/os/api/`.
+- Two encrypted Worker secrets, set by Brady only: `C360_TOKEN` (Content360 access token) and
+  `RELAY_KEY` (a passphrase). The app sends the passphrase as `X-Relay-Key`; it is pasted once per
+  device and kept in `localStorage` under `cs-relay-key`. Neither value is ever in this repo.
+- Deploy the Worker by pasting `relay/worker.js` into a FRESH dashboard editor tab. Workers are not
+  git-connected.
+- A video is uploaded as the original file. For the caption, the browser samples 8 frames and
+  sends them through the same read the photos get.
+
+Tests: `node .devtest/relay.test.mjs` (Worker contract, no network) and
+`node .devtest/content360-send.mjs` (app end to end, proxy and relay mocked; needs ffmpeg).

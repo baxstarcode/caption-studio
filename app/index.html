@@ -160,6 +160,16 @@
   }
   .btn-copy{margin-top:4px;}
   .btn:focus-visible{outline:2px solid #fff;outline-offset:3px;}
+  .thumb .t{position:absolute;left:3px;bottom:3px;font-size:9.5px;line-height:1;background:rgba(0,0,0,.66);color:#fff;padding:2px 4px;border-radius:3px;pointer-events:none;}
+  .chip small{opacity:.72;font-size:10.5px;margin-left:6px;}
+  .c360{margin-top:16px;padding-top:14px;border-top:1px solid var(--line);}
+  .c360 .ctitle{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:0 0 10px;}
+  .c360 .chips{margin-bottom:6px;}
+  .c360 .btn{margin-top:8px;}
+  .c360 .btn.quiet{background:transparent;box-shadow:none;border:1px solid var(--line-strong);color:#fff;}
+  .c360 a{color:var(--muted);}
+  .c360bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:10px;}
+  .c360bar i{display:block;height:100%;width:0;background:var(--red-bright);transition:width .2s linear;}
   .pubrow{display:flex;gap:8px;align-items:stretch;margin-top:8px;}
   .pubrow .txt{flex:1;min-width:0;}
 
@@ -347,10 +357,10 @@
     <p class="step"><span class="n">01</span> Add the shot</p>
     <div class="drop" id="drop">
       <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="12" cy="12" r="3.2"/><path d="M7 5l1.4-2h7.2L17 5"/></svg>
-      <div class="big">Tap to add photos</div>
+      <div class="big">Tap to add photos or a video</div>
       <div class="sub">Straight from your camera roll</div>
     </div>
-    <input type="file" id="file" accept="image/*" multiple />
+    <input type="file" id="file" accept="image/*,video/*" multiple />
     <!-- capture="environment" opens the rear camera directly on a phone instead of
          the picker — the fish is still in hand, the photo goes straight in. -->
     <button class="snap" id="snap" type="button">
@@ -359,6 +369,7 @@
     </button>
     <input type="file" id="camera" accept="image/*" capture="environment" />
     <div class="thumbs" id="thumbs"></div>
+    <div class="sub hidden" id="videoInfo" style="color:var(--muted);font-size:12.5px;margin-top:8px;"></div>
   </div>
 
   <!-- A draft that hit dead signal waits here for the next open with coverage. -->
@@ -390,6 +401,7 @@
       <p class="step"><span class="n">03</span> Confirm mentions</p>
       <p class="note" style="margin-top:-4px;margin-bottom:12px">Tap to toggle. Only confirmed handles get tagged — don't tag a wrong account on a premium post.</p>
       <div class="chips" id="chips"></div>
+      <p class="note hidden" id="seenNote" style="margin-top:10px"></p>
       <div style="margin-top:14px">
         <label class="field">Lake / location</label>
         <input class="txt" id="lake" placeholder="Detroit Lake" />
@@ -423,6 +435,25 @@
         <button class="btn btn-copy" id="outboxSave" style="width:auto;flex:none;padding:10px 18px;margin-top:0">Save</button>
       </div>
 
+      <!-- CONTENT360: sends the photos or the video plus the caption straight into Content360
+           through the relay Worker (relay/worker.js). The passphrase is pasted once per device. -->
+      <div class="c360" id="c360">
+        <p class="ctitle">Send to Content360</p>
+        <div class="pubrow" id="c360Setup">
+          <input class="txt" type="password" id="c360Key" autocomplete="off" placeholder="Paste your relay passphrase &mdash; one time on this device" />
+          <button class="btn btn-copy" id="c360Save" style="width:auto;flex:none;padding:10px 18px;margin-top:0">Connect</button>
+        </div>
+        <div class="hidden" id="c360Live">
+          <div class="chips" id="c360Accounts"></div>
+          <button class="btn btn-copy quiet" id="c360Draft">Save as draft in Content360</button>
+          <button class="btn btn-copy quiet" id="c360Schedule">Schedule for 4 PM CT</button>
+          <button class="btn btn-primary" id="c360Now">Post now</button>
+          <div class="c360bar hidden" id="c360Bar"><i id="c360Fill"></i></div>
+          <p class="note" id="c360Status" style="margin-top:10px"></p>
+          <p class="note" style="margin-top:6px"><a href="#" id="c360Forget">Disconnect this device</a></p>
+        </div>
+      </div>
+
       <!-- Handles and location live in Instagram's own fields, not in the caption text.
            This is the checklist for what to type there after pasting. -->
       <div class="composer">
@@ -454,6 +485,21 @@
 const PROXY_URL = "https://script.google.com/macros/s/AKfycbxTEkYDRDeU7goVIbaQDiF64LNtixOf9_G9Kl0J-Bc6QtLi9ZzRnD0SDOX2A7iWHspfkA/exec";   // Apps Script /macros/s/.../exec
 const PROXY_TOKEN = "eac4cfae02093e510318a02768af8786";          // must match BAXSTAR_TOKEN in Script Properties
 
+/* ---------- Content360 config (the access token lives in the relay Worker, never here) ---------- */
+const C360 = {
+  relay: "https://caption-studio-relay.brady-9d1.workers.dev",   // relay/worker.js
+  workspace: "b6428c4a-dd4a-4c1e-9e89-b22622111f7a",              // Brady's Content360 workspace
+  app: "https://app.content360.io/os",
+  keyName: "cs-relay-key",          // localStorage: the relay passphrase, pasted once per device
+  pickName: "cs-c360-accounts",     // localStorage: which accounts were ticked last time
+  chunkThreshold: 8 * 1024 * 1024,  // larger files use Content360's chunked upload
+  chunkParallel: 2,
+  chunkRetries: 3,
+  retryBaseMs: 600,
+  maxVideoBytes: 524288000          // 500 MB: Content360's own Instagram ceiling
+};
+const VIDEO_FRAMES = 8;             // frames sampled from a video for the read
+
 /* ---------- Baxstar fixed brand rules ---------- */
 const BRAND = {
   name: "Baxstar Fishing Guide Service",
@@ -479,7 +525,10 @@ const MENTIONS = [
   { key:"jkMarine",         label:"J&K Marine",        handles:["@jandkmarine"] }
 ];
 
-let images = [];          // {dataUrl, mediaType, b64}
+let images = [];          // {dataUrl, mediaType, b64} — for a video: the sampled frames (+ t, fromVideo)
+let video = null;         // {file, duration, w, h} when the post is a video
+let lastSeen = {};        // detection key -> image numbers it was seen in
+let lastText = [];        // text the model could read in the image(s)
 let mentionState = {};     // key -> bool
 let postTime = "4 PM CT";
 let lastSpecies = "";
@@ -503,6 +552,9 @@ $("snap").addEventListener("click", () => $("camera").click());
 
 // One intake for every way a photo arrives: picker, camera, share sheet.
 async function intake(fileList){
+  const vid = Array.from(fileList).find(isVideoFile);
+  if (vid){ await intakeVideo(vid); return; }
+  if (video){ showError("This post already has a video. Remove it to add photos — one video or up to 6 photos per post."); return; }
   const files = Array.from(fileList).slice(0, 6 - images.length);
   for (const f of files) {
     try {
@@ -547,10 +599,14 @@ function downscale(file){
 
 function renderThumbs(){
   $("thumbs").innerHTML = images.map((im,i) =>
-    `<div class="thumb"><img src="${im.dataUrl}"><button data-i="${i}">×</button></div>`
+    `<div class="thumb"><img src="${im.dataUrl}">${im.fromVideo ? `<span class="t">${i + 1} · ${fmtClock(im.t)}</span>` : ""}<button data-i="${i}">×</button></div>`
   ).join("");
   $("thumbs").querySelectorAll("button").forEach(b =>
-    b.onclick = () => { images.splice(+b.dataset.i,1); renderThumbs(); }
+    b.onclick = () => {
+      images.splice(+b.dataset.i,1);
+      if (video && !images.length){ video = null; $("videoInfo").classList.add("hidden"); }
+      renderThumbs();
+    }
   );
   $("analyze").disabled = images.length === 0;
 }
@@ -588,7 +644,7 @@ Return exactly: {"species":[],"isBassPost":false,"vexusBoat":false,"mercuryMotor
     type:"image",
     source:{ type:"base64", media_type:im.mediaType, data:im.b64 }
   }));
-  content.push({ type:"text", text: prompt });
+  content.push({ type:"text", text: promptFor(prompt) });
 
   try{
     const r = await fetch(PROXY_URL,{
@@ -644,6 +700,8 @@ function fillResults(o){
   $("bass").checked = !!o.isBassPost;
   $("lake").value = o.lakeGuess || (o.detroitLake ? "Detroit Lake" : "");
   lastSpecies = Array.isArray(o.species) && o.species.length ? String(o.species[0]) : "";
+  lastSeen = (o.seenIn && typeof o.seenIn === "object") ? o.seenIn : {};
+  lastText = Array.isArray(o.textSeen) ? o.textSeen : [];
 
   mentionState = {};
   MENTIONS.forEach(m => mentionState[m.key] = !!o[m.key]);
@@ -674,9 +732,10 @@ function suggestHashtags(species){
 }
 
 function renderChips(){
+  renderSeenNote();
   $("chips").innerHTML = MENTIONS.map(m =>
     `<div class="chip ${mentionState[m.key]?'on':''}" data-k="${m.key}">
-       <span class="dot"></span>${m.label} → ${m.handles.join(" ")}
+       <span class="dot"></span>${m.label} → ${m.handles.join(" ")}${seenTag(m.key)}
      </div>`
   ).join("");
   $("chips").querySelectorAll(".chip").forEach(c =>
@@ -1037,6 +1096,365 @@ if (new URLSearchParams(location.search).has("shared") && "caches" in window) {
     } catch (e) { /* no photos is a normal open, not an error */ }
   });
 }
+
+/* ---------- Video intake: the browser samples frames; the original file is what gets sent ---------- */
+function isVideoFile(f){ return (f.type || "").startsWith("video/") || /\.(mp4|mov|m4v|mkv|webm)$/i.test(f.name || ""); }
+function fmtClock(s){ s = Math.max(0, Math.round(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
+function fmtMB(b){ const mb = Math.max(0, b || 0) / 1048576; return (mb >= 10 ? Math.round(mb) : Math.round(mb * 10) / 10) + " MB"; }
+function frameTimes(dur, n){
+  n = Math.max(2, Math.min(n, Math.floor(dur * 2) || 2));
+  const out = [];
+  for (let i = 0; i < n; i++) out.push(Math.min(Math.max(0.05, ((i + 0.5) / n) * dur), Math.max(0.05, dur - 0.08)));
+  return out;
+}
+/* Cheap focus score on a 64px-wide grayscale copy: mean edge strength. A blank or
+   black frame scores near 0, a motion-blurred one scores lower than a sharp one. */
+function frameScore(src){
+  const w = 64, h = Math.max(8, Math.round(64 * src.height / src.width));
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(src, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h).data, lum = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) lum[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+  let sum = 0;
+  for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++){ const i = y * w + x; sum += Math.abs(lum[i] - lum[i + 1]) + Math.abs(lum[i] - lum[i + w]); }
+  return sum / (w * h);
+}
+function grabFrame(v, t){
+  return new Promise((res) => {
+    let settled = false;
+    const paint = () => {
+      if (settled) return; settled = true;
+      try {
+        const max = 1280; let w = v.videoWidth, h = v.videoHeight;
+        if (!w || !h) return res(null);
+        if (w > max || h > max){ const r = Math.min(max / w, max / h); w = Math.round(w * r); h = Math.round(h * r); }
+        const c = document.createElement("canvas"); c.width = w; c.height = h;
+        c.getContext("2d").drawImage(v, 0, 0, w, h);
+        const dataUrl = c.toDataURL("image/jpeg", 0.82);
+        res({ dataUrl, mediaType:"image/jpeg", b64: dataUrl.split(",")[1], t, fromVideo:true, score: frameScore(c) });
+      } catch { res(null); }
+    };
+    const onSeeked = () => {
+      v.removeEventListener("seeked", onSeeked);
+      // WebKit can fire "seeked" before the frame can be painted (bug 236604); its own
+      // fix is requestVideoFrameCallback. Elsewhere two animation frames are enough.
+      if (v.requestVideoFrameCallback){ v.requestVideoFrameCallback(() => paint()); setTimeout(paint, 700); }
+      else requestAnimationFrame(() => requestAnimationFrame(paint));
+    };
+    v.addEventListener("seeked", onSeeked);
+    setTimeout(() => { v.removeEventListener("seeked", onSeeked); paint(); }, 4000);
+    try { v.currentTime = t; } catch { paint(); }
+  });
+}
+function sampleVideoFrames(file, n){
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const v = document.createElement("video");
+    v.muted = true; v.playsInline = true; v.preload = "auto";
+    v.setAttribute("playsinline", ""); v.setAttribute("muted", "");
+    v.style.cssText = "position:fixed;left:-9999px;top:0;width:4px;height:4px;opacity:0;pointer-events:none";
+    document.body.appendChild(v);
+    let over = false;
+    const finish = (fn, arg) => { if (over) return; over = true; clearTimeout(timer); try { v.pause(); v.removeAttribute("src"); v.load(); v.remove(); URL.revokeObjectURL(url); } catch {} fn(arg); };
+    const timer = setTimeout(() => finish(reject, new Error("video timeout")), 60000);
+    v.onerror = () => finish(reject, new Error("video decode failed"));
+    v.onloadedmetadata = async () => {
+      try {
+        const dur = v.duration;
+        if (!isFinite(dur) || dur <= 0) throw new Error("no duration");
+        // iOS will not decode a frame until playback has started once.
+        try { await v.play(); v.pause(); } catch {}
+        const times = frameTimes(dur, n), step = Math.min(0.3, dur / (times.length * 3));
+        const frames = [];
+        for (const t of times){
+          if (over) return;
+          const a = await grabFrame(v, t);
+          const b = await grabFrame(v, Math.min(t + step, Math.max(0.05, dur - 0.05)));
+          const best = [a, b].filter(Boolean).sort((x, y) => y.score - x.score)[0];
+          if (best) frames.push(best);
+        }
+        const real = frames.filter(f => f.score > 0.3);      // drop blank frames unless that is all there is
+        const keep = real.length ? real : frames;
+        if (!keep.length) throw new Error("no frames");
+        finish(resolve, { frames: keep, duration: dur, w: v.videoWidth, h: v.videoHeight });
+      } catch (e){ finish(reject, e); }
+    };
+    v.src = url;
+    v.load();
+  });
+}
+async function intakeVideo(file){
+  $("errBox").innerHTML = "";
+  if (images.length && !video){ showError("This post already has photos. Remove them to use a video — one video or up to 6 photos per post."); return; }
+  const info = $("videoInfo");
+  info.classList.remove("hidden"); info.textContent = "Reading the video…";
+  try {
+    const got = await sampleVideoFrames(file, VIDEO_FRAMES);
+    video = { file, duration: got.duration, w: got.w, h: got.h };
+    images = got.frames;
+    renderThumbs();
+    info.textContent = "Video · " + fmtClock(got.duration) + " · " + fmtMB(file.size) + " · " + got.frames.length + " frames read";
+  } catch (err){
+    console.error(err);
+    video = null; images = []; renderThumbs();
+    info.classList.add("hidden");
+    showError("Couldn’t read that video on this device. Try the original clip from your camera roll (MP4 or MOV).");
+  }
+}
+
+/* ---------- What the read was based on: which photo/frame, and any text it could read ---------- */
+function promptFor(base){
+  const n = images.length;
+  const head = video
+    ? `These ${n} images are frames from ONE short video, in time order (image 1 is the earliest). Treat them as a single moment on the water, not separate posts. Count a species or a sponsor only if it is clearly visible in at least one frame; motion blur is not evidence. Write the caption about the whole clip.\n\n`
+    : "";
+  const tail = `\n\nAdd two more keys to the same JSON object. "seenIn": an object whose keys are "species" plus every detection key you set to true, each mapped to the list of image numbers (1-based, in the order given) where it is clearly visible. "textSeen": an array of the words or brand names you can actually read in the image(s) (boat lettering, hats, shirts, signs); [] if none.`;
+  return head + base + tail;
+}
+function seenList(key){
+  const v = lastSeen && lastSeen[key];
+  if (!Array.isArray(v)) return [];
+  return [...new Set(v.map(Number).filter(x => Number.isInteger(x) && x >= 1 && x <= images.length))].sort((a, b) => a - b);
+}
+function seenTag(key){
+  const s = seenList(key);
+  if (!s.length || !mentionState[key] || images.length < 2) return "";
+  return ` <small>${video ? "frame" : "photo"} ${s.join(", ")}</small>`;
+}
+function renderSeenNote(){
+  const el = $("seenNote"); if (!el) return;
+  const bits = [], sp = seenList("species");
+  if (lastSpecies && sp.length && images.length > 1) bits.push("Species: " + lastSpecies + " (" + (video ? "frame " : "photo ") + sp.join(", ") + ")");
+  const words = (Array.isArray(lastText) ? lastText : []).map(x => String(x).trim()).filter(Boolean).slice(0, 12);
+  if (words.length) bits.push("Text read: " + words.join(", "));
+  el.textContent = bits.join(" · ");
+  el.classList.toggle("hidden", !bits.length);
+}
+
+/* ---------- Content360 direct send. The token never reaches this page: relay/worker.js
+   holds it. This page holds only the relay passphrase, pasted once per device. ---------- */
+const C360_PROVIDER = { facebook_page:"Facebook", facebook_group:"Facebook group", instagram:"Instagram", tiktok:"TikTok", youtube:"YouTube", twitter:"X", linkedin:"LinkedIn", linkedin_page:"LinkedIn", pinterest:"Pinterest", threads:"Threads", bluesky:"Bluesky", mastodon:"Mastodon" };
+let c360Accounts = [], c360Picked = new Set(), c360Busy = false, c360Armed = "";
+function c360Key(){ try { return localStorage.getItem(C360.keyName) || ""; } catch { return ""; } }
+function c360Unwrap(x){ return x && typeof x === "object" && x.data !== undefined ? x.data : x; }
+function c360Say(msg, isErr){ const el = $("c360Status"); el.textContent = msg || ""; el.style.color = isErr ? "var(--red-bright)" : ""; }
+function c360Progress(frac){
+  const bar = $("c360Bar");
+  if (frac == null){ bar.classList.add("hidden"); return; }
+  bar.classList.remove("hidden");
+  $("c360Fill").style.width = Math.round(Math.max(0, Math.min(1, frac)) * 100) + "%";
+}
+function c360Labels(){
+  $("c360Draft").textContent = "Save as draft in Content360";
+  $("c360Schedule").textContent = "Schedule for " + postTime;
+  $("c360Now").textContent = "Post now";
+}
+function c360Buttons(off){ ["c360Draft", "c360Schedule", "c360Now"].forEach(id => $(id).disabled = off); }
+
+async function c360Fetch(path, opt){
+  opt = opt || {};
+  const headers = Object.assign({ "X-Relay-Key": c360Key() }, opt.headers || {});
+  let r;
+  try { r = await fetch(C360.relay + "/os/api/" + C360.workspace + path, { method: opt.method || "GET", headers, body: opt.body }); }
+  catch { throw new Error("No connection to the relay. Check your signal and try again."); }
+  const txt = await r.text();
+  let data; try { data = txt ? JSON.parse(txt) : {}; } catch { data = { message: txt.slice(0, 160) }; }
+  if (r.ok) return data;
+  const e = (data && (data.error || data.message)) || ("HTTP " + r.status);
+  if (e === "bad_relay_key") throw new Error("That passphrase doesn’t match the relay. Enter it again.");
+  if (e === "relay_not_configured") throw new Error("The relay has no secrets yet. Add C360_TOKEN and RELAY_KEY in Cloudflare.");
+  if (r.status === 401) throw new Error("Content360 rejected its token. Make a new one and update C360_TOKEN in Cloudflare.");
+  if (r.status === 422 && data && data.errors) throw new Error("Content360 refused it: " + Object.values(data.errors).flat().slice(0, 3).join(" "));
+  throw new Error("Content360 error: " + String(e).slice(0, 160));
+}
+
+function c360RenderAccounts(){
+  const box = $("c360Accounts"); box.innerHTML = "";
+  c360Accounts.forEach(a => {
+    const chip = document.createElement("div");
+    chip.className = "chip" + (c360Picked.has(a.id) ? " on" : "");
+    chip.dataset.id = a.id;
+    const dot = document.createElement("span"); dot.className = "dot"; chip.appendChild(dot);
+    chip.appendChild(document.createTextNode((C360_PROVIDER[a.provider] || a.provider || "Account") + " · " + a.name));
+    chip.onclick = () => {
+      if (c360Picked.has(a.id)) c360Picked.delete(a.id); else c360Picked.add(a.id);
+      try { localStorage.setItem(C360.pickName, JSON.stringify([...c360Picked])); } catch {}
+      c360RenderAccounts();
+    };
+    box.appendChild(chip);
+  });
+}
+function c360Show(live){
+  $("c360Setup").classList.toggle("hidden", live);
+  $("c360Live").classList.toggle("hidden", !live);
+  // One rail per post: with Content360 connected, the Zap button would post Instagram twice.
+  $("publish").classList.toggle("hidden", live);
+}
+async function c360Connect(quiet){
+  if (!c360Key()){ c360Show(false); return false; }
+  try {
+    const list = c360Unwrap(await c360Fetch("/accounts"));
+    c360Accounts = (Array.isArray(list) ? list : [])
+      .map(a => ({ id: a.id, name: String(a.name || a.username || "Account"), provider: String(a.provider || "") }))
+      .filter(a => a.id != null);
+    let saved = []; try { saved = JSON.parse(localStorage.getItem(C360.pickName) || "[]"); } catch {}
+    c360Picked = new Set(c360Accounts.map(a => a.id).filter(id => Array.isArray(saved) && saved.includes(id)));
+    c360Show(true); c360RenderAccounts(); c360Labels();
+    c360Say(c360Accounts.length ? "Connected. Tap the accounts this post goes to." : "Connected, but Content360 lists no accounts.");
+    return true;
+  } catch (err){
+    c360Show(false);
+    if (!quiet) showError(err.message);
+    return false;
+  }
+}
+
+function b64Blob(b64, type){
+  const bin = atob(b64), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return new Blob([u], { type });
+}
+function c360MediaId(rec){
+  const m = c360Unwrap(rec);
+  if (!m || m.id == null) throw new Error("Content360 didn’t return a media id.");
+  return m.id;
+}
+async function c360Retry(fn){
+  let last;
+  for (let i = 0; i <= C360.chunkRetries; i++){
+    try { return await fn(); }
+    catch (e){
+      last = e;
+      if (/passphrase|token|refused|secrets/i.test(e.message)) break;   // retrying will not fix these
+      if (i < C360.chunkRetries) await new Promise(r => setTimeout(r, C360.retryBaseMs * Math.pow(2, i)));
+    }
+  }
+  throw last;
+}
+async function c360UploadBlob(blob, name){
+  const fd = new FormData(); fd.append("file", blob, name);
+  return c360MediaId(await c360Fetch("/media", { method:"POST", body: fd }));
+}
+async function c360UploadVideo(file, onFrac){
+  const name = file.name || "video.mp4";
+  const type = file.type || (/\.mov$/i.test(name) ? "video/quicktime" : "video/mp4");
+  if (file.size <= C360.chunkThreshold){
+    const id = await c360Retry(() => c360UploadBlob(file, name));
+    onFrac(1); return id;
+  }
+  const s = c360Unwrap(await c360Fetch("/media/chunked/initiate", {
+    method:"POST", headers:{ "Content-Type":"application/json" },
+    body: JSON.stringify({ filename: name, mime_type: type, total_size: file.size })
+  }));
+  const uuid = s && s.upload_uuid, size = s && +s.chunk_size, total = s && +s.total_chunks;
+  if (!uuid || !(size > 0) || !(total > 0)) throw new Error("Content360 didn’t start the upload.");
+  let next = 0, sent = 0;
+  const lane = async () => {
+    while (next < total){
+      const i = next++, start = i * size, part = file.slice(start, Math.min(file.size, start + size));
+      await c360Retry(() => {
+        const fd = new FormData();
+        fd.append("upload_session", uuid); fd.append("chunk_index", String(i)); fd.append("chunk", part, name + ".part" + i);
+        return c360Fetch("/media/chunked/" + uuid + "/upload", { method:"POST", body: fd });
+      });
+      sent += part.size; onFrac(sent / file.size);
+    }
+  };
+  try { await Promise.all(Array.from({ length: Math.min(C360.chunkParallel, total) }, lane)); }
+  catch (e){ try { await c360Fetch("/media/chunked/" + uuid, { method:"DELETE" }); } catch {} throw e; }
+  return c360MediaId(await c360Fetch("/media/chunked/" + uuid + "/complete", { method:"POST", headers:{ "Content-Type":"application/json" }, body:"{}" }));
+}
+
+function c360WallDate(iso){   // the Chicago calendar date of an instant, as YYYY-MM-DD
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone:"America/Chicago", year:"numeric", month:"2-digit", day:"2-digit" })
+    .formatToParts(new Date(iso)).map(x => [x.type, x.value]));
+  return p.year + "-" + p.month + "-" + p.day;
+}
+function c360Body(mode, mediaIds){
+  const a = assemble();
+  // Content360's API cannot tag accounts on the photo, so confirmed sponsors ride as @mentions.
+  const text = a.handles.length ? a.text + "\n" + a.handles.join(" ") : a.text;
+  const body = { accounts: [...c360Picked], versions: [{ account_id: 0, is_original: true, content: [{ body: text, media: mediaIds }] }] };
+  if (mode === "now"){ body.schedule = true; body.schedule_now = true; }
+  if (mode === "schedule"){
+    const hour = postTime === "7 PM CT" ? 19 : 16;
+    body.schedule = true; body.date = c360WallDate(nextChicagoISO(hour));
+    body.time = String(hour).padStart(2, "0") + ":00"; body.timezone = "America/Chicago";
+  }
+  return body;
+}
+function c360Done(mode, url, confirmed){
+  const el = $("c360Status"); el.style.color = ""; el.textContent = "";
+  const what = mode === "draft" ? "Draft saved in Content360" : mode === "now" ? "Handed to Content360 to post now" : "Scheduled in Content360 for " + postTime;
+  el.appendChild(document.createTextNode(what + (confirmed ? " ✓ read back. " : " — couldn’t re-read it, check Content360. ")));
+  const a = document.createElement("a"); a.href = url; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Open it";
+  el.appendChild(a);
+}
+async function c360Send(mode){
+  if (c360Busy) return;
+  $("errBox").innerHTML = "";
+  if (!images.length){ showError("Add a photo or a video first."); return; }
+  if (!$("caption").value.trim()){ showError("Read the " + (video ? "video" : "photo") + " first so there’s a caption to send."); return; }
+  if (!c360Picked.size){ showError("Tap at least one account under Send to Content360."); return; }
+  if (video && video.file.size > C360.maxVideoBytes){
+    showError("That video is " + fmtMB(video.file.size) + ". The limit is " + fmtMB(C360.maxVideoBytes) + " — trim it first."); return;
+  }
+  if (mode !== "draft" && c360Armed !== mode){
+    c360Armed = mode; c360Labels();
+    const n = c360Picked.size, where = n + " account" + (n > 1 ? "s" : "");
+    $(mode === "now" ? "c360Now" : "c360Schedule").textContent = mode === "now"
+      ? "Confirm — posts to " + where + " right now"
+      : "Confirm — schedules " + where + " for " + postTime;
+    setTimeout(() => { if (c360Armed === mode){ c360Armed = ""; c360Labels(); } }, 6000);
+    return;
+  }
+  c360Armed = ""; c360Busy = true; c360Buttons(true); c360Labels();
+  try {
+    const ids = [];
+    if (video){
+      c360Say("Uploading the video…"); c360Progress(0);
+      ids.push(await c360UploadVideo(video.file, f => { c360Progress(f); c360Say("Uploading the video… " + Math.round(f * 100) + "%"); }));
+    } else {
+      for (let i = 0; i < images.length; i++){
+        c360Say("Uploading photo " + (i + 1) + " of " + images.length + "…"); c360Progress(i / images.length);
+        const b64 = await outboxJpeg(images[i]);
+        ids.push(await c360Retry(() => c360UploadBlob(b64Blob(b64, "image/jpeg"), "baxstar-" + (i + 1) + ".jpg")));
+      }
+    }
+    c360Progress(1); c360Say("Creating the post…");
+    const made = c360Unwrap(await c360Fetch("/posts", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(c360Body(mode, ids)) }));
+    const ref = made && (made.uuid || made.id);
+    if (!ref) throw new Error("Content360 didn’t confirm the post.");
+    let confirmed = false;          // read it back: it must exist in Content360 before this says done
+    try { const back = c360Unwrap(await c360Fetch("/posts/" + ref)); confirmed = !!(back && (back.uuid || back.id)); } catch {}
+    c360Done(mode, C360.app + "/" + C360.workspace + "/posts/" + ref, confirmed);
+  } catch (err){
+    console.error(err); c360Say(err.message, true);
+  } finally {
+    c360Busy = false; c360Buttons(false); c360Progress(null);
+  }
+}
+$("c360Save").addEventListener("click", async () => {
+  $("errBox").innerHTML = "";
+  const v = $("c360Key").value.trim();
+  if (v){ try { localStorage.setItem(C360.keyName, v); } catch {} $("c360Key").value = ""; }
+  if (!c360Key()){ showError("Paste your relay passphrase first."); return; }
+  $("c360Save").disabled = true;
+  await c360Connect(false);
+  $("c360Save").disabled = false;
+});
+$("c360Forget").addEventListener("click", (e) => {
+  e.preventDefault();
+  try { localStorage.removeItem(C360.keyName); } catch {}
+  c360Accounts = []; c360Picked = new Set(); c360Show(false);
+});
+$("c360Draft").addEventListener("click", () => c360Send("draft"));
+$("c360Schedule").addEventListener("click", () => c360Send("schedule"));
+$("c360Now").addEventListener("click", () => c360Send("now"));
+$("timeSeg").addEventListener("click", () => setTimeout(() => { if (!c360Armed) c360Labels(); }, 0));
+c360Labels();
+if (c360Key()) c360Connect(true);
+
 </script>
 <script>
 // Installable app shell. Registration only — all behavior lives in sw.js. Failure
